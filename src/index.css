@@ -154,7 +154,7 @@ button:hover .meeting-focus-icon {
   .meeting-room.meeting-focus-active .meeting-landscape-camera {
     display: inline-flex !important;
     bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px)) !important;
-    left: calc(3.75rem + env(safe-area-inset-left, 0px)) !important;
+    left: calc(6rem + env(safe-area-inset-left, 0px)) !important;
     z-index: 80 !important;
   }
 }

@@ -1624,15 +1624,16 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         <div ref={remoteVideoContainerRef} className="contents"></div>
       </div>
 
-      {/* Landscape spotlight hides the normal control bar. Keep mic and camera
-          as two clearly separate buttons so one tap can never affect both. */}
+      {/* Landscape spotlight hides the normal control bar. Mic and camera get
+          their own permanently labelled buttons so there is no ambiguity about
+          which one a tap will affect. */}
       <button
         type="button"
         onClick={toggleMute}
         title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
         aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
         aria-pressed={isMuted}
-        className={`meeting-landscape-mic absolute z-[80] hidden h-11 w-11 items-center justify-center rounded-full shadow-lg ${
+        className={`meeting-landscape-mic absolute z-[80] hidden h-11 items-center gap-2 rounded-full px-3 shadow-lg ${
           isMuted ? 'bg-red-600 text-white' : 'bg-white/90 text-primary-700'
         }`}
       >
@@ -1646,6 +1647,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
           </svg>
         )}
+        <span className="text-xs font-semibold">Mic</span>
       </button>
 
       <button
@@ -1654,7 +1656,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         title={isVideoMuted ? 'Turn on camera' : 'Turn off camera'}
         aria-label={isVideoMuted ? 'Turn on camera' : 'Turn off camera'}
         aria-pressed={isVideoMuted}
-        className={`meeting-landscape-camera absolute z-[80] hidden h-11 w-11 items-center justify-center rounded-full shadow-lg ${
+        className={`meeting-landscape-camera absolute z-[80] hidden h-11 items-center gap-2 rounded-full px-3 shadow-lg ${
           isVideoMuted ? 'bg-red-600 text-white' : 'bg-white/90 text-primary-700'
         }`}
       >
@@ -1668,6 +1670,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
           </svg>
         )}
+        <span className="text-xs font-semibold">Camera</span>
       </button>
 
       {/* Floating emoji reactions — rise from above the controls and fade out */}
@@ -1724,12 +1727,14 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         <div className="flex flex-wrap items-center justify-center gap-2 px-2 py-3 sm:gap-4 sm:px-6 sm:py-4">
           <button
             onClick={toggleMute}
-            className={`p-3 rounded-full transition-all sm:p-4 ${
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3 py-2 transition-all sm:px-4 sm:py-3 ${
               isMuted 
                 ? 'bg-red-600 hover:bg-red-700 text-white' 
                 : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
             }`}
-            title={isMuted ? 'Unmute' : 'Mute'}
+            title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+            aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+            aria-pressed={isMuted}
           >
             {isMuted ? (
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1741,16 +1746,19 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
               </svg>
             )}
+            <span className="text-[10px] font-semibold leading-none">Mic</span>
           </button>
 
           <button
             onClick={toggleVideo}
-            className={`p-3 rounded-full transition-all sm:p-4 ${
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3 py-2 transition-all sm:px-4 sm:py-3 ${
               isVideoMuted 
                 ? 'bg-red-600 hover:bg-red-700 text-white' 
                 : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
             }`}
             title={isVideoMuted ? 'Turn on camera' : 'Turn off camera'}
+            aria-label={isVideoMuted ? 'Turn on camera' : 'Turn off camera'}
+            aria-pressed={isVideoMuted}
           >
             {isVideoMuted ? (
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1762,6 +1770,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
               </svg>
             )}
+            <span className="text-[10px] font-semibold leading-none">Camera</span>
           </button>
 
           {/* Raise hand */}
