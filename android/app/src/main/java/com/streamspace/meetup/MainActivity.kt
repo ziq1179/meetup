@@ -2,6 +2,7 @@ package com.streamspace.meetup
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +16,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -25,6 +27,15 @@ import android.widget.TextView
 import android.widget.Toast
 
 const val MAIN_URL = "https://meetup-xi-lilac.vercel.app"
+private const val ALLOWED_HOST = "meetup-xi-lilac.vercel.app"
+private const val MAX_ROOM_LENGTH = 100
+
+/** True only for https URLs/origins on the app's own host (default port). */
+private fun isAppUri(uri: Uri?): Boolean =
+    uri != null &&
+        uri.scheme == "https" &&
+        uri.host.equals(ALLOWED_HOST, ignoreCase = true) &&
+        (uri.port == -1 || uri.port == 443)
 private const val ORANGE = 0xFFEA580C.toInt()
 private const val ORANGE_DARK = 0xFF7C2D12.toInt()
 private const val ORANGE_LIGHT = 0xFFFFEDD5.toInt()
@@ -66,8 +77,9 @@ class MainActivity : Activity() {
 
     private fun handleIntent(intent: Intent) {
         val uri: Uri = intent.data ?: return
-        if (uri.host != "meetup-xi-lilac.vercel.app") return
+        if (!isAppUri(uri)) return
         val room = uri.getQueryParameter("room")
+        if (room != null && room.length > MAX_ROOM_LENGTH) return
         if (!room.isNullOrBlank()) {
             openRoom(room)
         } else {
@@ -210,10 +222,21 @@ class MainActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            settings.allowContentAccess = true
+            settings.allowContentAccess = false
+            settings.allowFileAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.databaseEnabled = true
             settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
             webViewClient = object : WebViewClient() {
+                // Keep the meeting site inside the app; open every other site in the
+                // user's browser so it never runs inside this WebView.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (!request.isForMainFrame) return false
+                    if (isAppUri(request.url)) return false
+                    openExternally(request.url)
+                    return true
+                }
+
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     super.doUpdateVisitedHistory(view, url, isReload)
                     // The web app keeps the ?room= param in the URL while in a
@@ -232,7 +255,19 @@ class MainActivity : Activity() {
     }
 
     private fun handleWebPermission(request: PermissionRequest) {
-        val resources = request.resources
+        // Only the meeting site may use the camera/mic.
+        if (!isAppUri(request.origin)) {
+            request.deny()
+            return
+        }
+        // Grant only camera and microphone, nothing else the page might ask for.
+        val resources = request.resources.filter {
+            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+        }.toTypedArray()
+        if (resources.isEmpty()) {
+            request.deny()
+            return
+        }
         val wantsCam = resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
         val wantsMic = resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
 
@@ -306,11 +341,28 @@ class MainActivity : Activity() {
     // through invites appear on the home screen.
     private fun maybeSaveRoom(url: String) {
         val uri = Uri.parse(url)
-        if (uri.host != "meetup-xi-lilac.vercel.app") return
+        if (!isAppUri(uri)) return
         val room = uri.getQueryParameter("room") ?: return
-        if (room.isBlank() || room == lastSavedRoom) return
+        if (room.isBlank() || room.length > MAX_ROOM_LENGTH || room == lastSavedRoom) return
         lastSavedRoom = room
         RoomStore.saveRoom(this, room)
+    }
+
+    private fun openExternally(uri: Uri) {
+        if (uri.scheme != "https" && uri.scheme != "http") return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
+
+    override fun onDestroy() {
+        webView?.let {
+            (it.parent as? ViewGroup)?.removeView(it)
+            it.destroy()
+        }
+        webView = null
+        super.onDestroy()
     }
 
     override fun onBackPressed() {

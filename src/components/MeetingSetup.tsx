@@ -38,11 +38,12 @@ export default function MeetingSetup({ onJoin, initialRoomName = '' }: MeetingSe
   const [audioOnly, setAudioOnly] = useState(false)
 
   const generateRoomName = () => {
-    // Generate a more unique room name to ensure you're the first participant
-    // This helps avoid "waiting for moderator" issues on public instances
-    const timestamp = Date.now().toString(36)
-    const randomId = Math.random().toString(36).substring(2, 9)
-    setRoomName(`${randomId}${timestamp}`)
+    // 16 random characters (~80 bits) from a cryptographic source, so room
+    // names cannot be guessed or predicted. Ambiguous characters are left out.
+    const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789'
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    const id = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('')
+    setRoomName(id.match(/.{4}/g)!.join('-'))
     trackEvent('room_generated')
   }
 

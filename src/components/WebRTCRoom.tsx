@@ -66,6 +66,21 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
   const webrtcManagerRef = useRef<WebRTCManager | null>(null)
   const sfuManagerRef = useRef<WebRTCSFUManager | null>(null)
   const useSFU = SFU_CONFIG.enabled
+  // The control bar wraps onto two rows on narrow phones, so popups, the chat
+  // button and the video list measure its real height instead of assuming one.
+  const [controlsEl, setControlsEl] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!controlsEl) return
+    const root = document.documentElement
+    const update = () => root.style.setProperty('--controls-h', `${controlsEl.offsetHeight}px`)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(controlsEl)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty('--controls-h')
+    }
+  }, [controlsEl])
   const [isMuted, setIsMuted] = useState(false)
   const [isVideoMuted, setIsVideoMuted] = useState(isAudioOnly)
   const [isScreenSharing, setIsScreenSharing] = useState(false)
@@ -1528,12 +1543,12 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
       <div className="meeting-video-grid flex-1 p-2 pt-16 grid gap-3 overflow-auto scroll-container sm:p-4 sm:pt-20 sm:pb-24" style={isFocusMode ? {
         gridTemplateRows: 'minmax(0, 1fr) auto',
         maxWidth: '100vw',
-        paddingBottom: 'max(6rem, calc(env(safe-area-inset-bottom, 0px) + 6.5rem))'
+        paddingBottom: 'calc(var(--controls-h, 6rem) + 0.5rem)'
       } : {
         gridTemplateColumns: `repeat(auto-fit, minmax(min(280px, 100%), 1fr))`,
         gridAutoRows: 'minmax(200px, 1fr)',
         maxWidth: '100vw',
-        paddingBottom: 'max(6rem, calc(env(safe-area-inset-bottom, 0px) + 6.5rem))'
+        paddingBottom: 'calc(var(--controls-h, 6rem) + 0.5rem)'
       }}>
         {/* Local Video */}
         <div
@@ -1678,7 +1693,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         {reactions.map((reaction) => (
           <div
             key={reaction.id}
-            className="absolute bottom-[calc(6.5rem+env(safe-area-inset-bottom,0px))]"
+            className="absolute bottom-[calc(var(--controls-h,6.5rem)+0.5rem)]"
             style={{ left: `${reaction.left}%`, transform: 'translateX(-50%)' }}
           >
             <div className={`flex flex-col items-center ${reaction.swirlAlt ? 'animate-reaction-swirl-alt' : 'animate-reaction-swirl'}`}>
@@ -1693,7 +1708,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
 
       {/* Reaction palette */}
       {showReactions && (
-        <div className="absolute bottom-[calc(5.75rem+env(safe-area-inset-bottom,0px))] left-1/2 z-50 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-2xl border border-primary-200 bg-white/95 px-2 py-1.5 shadow-xl backdrop-blur-md">
+        <div className="absolute bottom-[calc(var(--controls-h,5.75rem)+0.25rem)] left-1/2 z-50 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-2xl border border-primary-200 bg-white/95 px-2 py-1.5 shadow-xl backdrop-blur-md">
           <div className="flex items-center justify-center gap-0.5">
             {REACTION_EMOJIS.map((emoji) => (
               <button
@@ -1723,7 +1738,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
       )}
 
       {/* Controls */}
-      <div className="absolute bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-primary-200 shadow-lg" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      <div ref={setControlsEl} className="absolute bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-primary-200 shadow-lg" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         <div className="flex flex-wrap items-center justify-center gap-2 px-2 py-3 sm:gap-4 sm:px-6 sm:py-4">
           <button
             onClick={toggleMute}
@@ -1869,7 +1884,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
 
       {/* Message Notification Bar */}
       {!isChatOpen && messageCount > 0 && (
-        <div className="absolute bottom-[calc(6.5rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1rem)] sm:bottom-24">
+        <div className="absolute bottom-[calc(var(--controls-h,6.5rem)+0.5rem)] left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1rem)] sm:bottom-[calc(var(--controls-h,6rem)+0.5rem)]">
           <div className="bg-primary-600 text-white px-4 sm:px-6 py-3 rounded-lg shadow-lg flex items-center gap-2 sm:gap-3 animate-pulse">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />

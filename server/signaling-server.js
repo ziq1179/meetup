@@ -11,9 +11,19 @@
 import { Server } from 'socket.io';
 import { createServer } from 'http';
 
+// ---- Hardening: only the app's own origins may connect ------------------------
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://meetup-xi-lilac.vercel.app')
+  .split(',').map((o) => o.trim()).filter(Boolean);
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/;
+const originAllowed = (origin) =>
+  !origin || ALLOWED_ORIGINS.includes(origin) || LOCAL_ORIGIN.test(origin);
+
 const httpServer = createServer((req, res) => {
   // Add CORS headers for all requests
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (req.headers.origin && originAllowed(req.headers.origin)) {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   
@@ -41,22 +51,42 @@ const httpServer = createServer((req, res) => {
 
 const io = new Server(httpServer, {
   cors: {
-    origin: '*', // In production, specify your frontend domain
+    origin: (origin, cb) => cb(null, originAllowed(origin)), // In production, specify your frontend domain
     methods: ['GET', 'POST'],
     credentials: false
   },
   transports: ['websocket', 'polling'],
-  allowEIO3: true
+  allowEIO3: true,
+  allowRequest: (req, cb) => cb(null, originAllowed(req.headers.origin)),
+  maxHttpBufferSize: 2e5
 });
 
 // Store room data
 const rooms = new Map();
+
+// ---- Hardening: validation helpers -------------------------------------------
+const MAX_ROOM_ID = 100;
+const MAX_NAME = 50;
+const MAX_CHAT = 2000;
+const MAX_PARTICIPANTS = Number(process.env.MAX_PARTICIPANTS) || 50;
+const validRoom = (id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_ROOM_ID;
+// A socket may only act on rooms it has actually joined.
+const inRoom = (socket, roomId) => validRoom(roomId) && socket.rooms.has(roomId);
+const cleanName = (v) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, MAX_NAME) || 'Guest';
 
 io.on('connection', (socket) => {
   console.log('User connected:', socket.id);
 
   // Join a room
   socket.on('join-room', ({ roomId, userId, userName }) => {
+    if (!validRoom(roomId)) return;
+    const existingRoom = rooms.get(roomId);
+    if (existingRoom && !existingRoom.participants.has(socket.id) && existingRoom.participants.size >= MAX_PARTICIPANTS) {
+      socket.emit('join-error', { reason: 'room-full' });
+      return;
+    }
+    userId = String(userId ?? '').slice(0, 80);
+    userName = cleanName(userName);
     socket.join(roomId);
     socket.data.userId = userId;
     socket.data.userName = userName;
@@ -106,6 +136,7 @@ io.on('connection', (socket) => {
 
   // Handle WebRTC offer
   socket.on('offer', ({ offer, targetSocketId, roomId }) => {
+    if (!inRoom(socket, roomId)) return;
     socket.to(targetSocketId).emit('offer', {
       offer,
       senderSocketId: socket.id,
@@ -116,6 +147,7 @@ io.on('connection', (socket) => {
 
   // Handle WebRTC answer
   socket.on('answer', ({ answer, targetSocketId, roomId }) => {
+    if (!inRoom(socket, roomId)) return;
     socket.to(targetSocketId).emit('answer', {
       answer,
       senderSocketId: socket.id
@@ -124,6 +156,7 @@ io.on('connection', (socket) => {
 
   // Handle ICE candidates
   socket.on('ice-candidate', ({ candidate, targetSocketId, roomId }) => {
+    if (!inRoom(socket, roomId)) return;
     socket.to(targetSocketId).emit('ice-candidate', {
       candidate,
       senderSocketId: socket.id
@@ -133,6 +166,7 @@ io.on('connection', (socket) => {
   // Relay camera/mic on-off state so remote tiles can show a name/avatar
   // instead of a black frame when someone's camera is off.
   socket.on('media-state', ({ roomId, videoEnabled, audioEnabled }) => {
+    if (!inRoom(socket, roomId)) return;
     socket.to(roomId).emit('media-state', {
       socketId: socket.id,
       videoEnabled: Boolean(videoEnabled),
@@ -143,6 +177,7 @@ io.on('connection', (socket) => {
   // Emoji reactions — broadcast to the whole room (including the sender so
   // they see their own reaction float up too).
   socket.on('reaction', ({ roomId, emoji }) => {
+    if (!inRoom(socket, roomId)) return;
     if (!emoji || typeof emoji !== 'string') return;
     io.to(roomId).emit('reaction', {
       socketId: socket.id,
@@ -153,6 +188,7 @@ io.on('connection', (socket) => {
 
   // Raise/lower hand — broadcast to the whole room so tiles show a hand badge
   socket.on('hand-state', ({ roomId, raised }) => {
+    if (!inRoom(socket, roomId)) return;
     io.to(roomId).emit('hand-state', {
       socketId: socket.id,
       userName: socket.data.userName || '',
@@ -163,6 +199,7 @@ io.on('connection', (socket) => {
   // Spotlight whoever starts sharing so landscape phones show the shared
   // screen full-size. Excludes the sender (they spotlight themselves locally).
   socket.on('screen-share-state', ({ roomId, sharing }) => {
+    if (!inRoom(socket, roomId)) return;
     const room = rooms.get(roomId);
     if (!room) return;
     const payload = {
@@ -176,6 +213,7 @@ io.on('connection', (socket) => {
 
   // Connection quality updates so others can see who is struggling
   socket.on('connection-quality', ({ roomId, level }) => {
+    if (!inRoom(socket, roomId)) return;
     const clean = ['good', 'poor', 'critical'].includes(level) ? level : 'good';
     const participant = rooms.get(roomId)?.participants.get(socket.id);
     if (participant) participant.quality = clean;
@@ -188,6 +226,7 @@ io.on('connection', (socket) => {
 
   // Host-only: mute or unmute reaction sounds for the whole room
   socket.on('room-sound', ({ roomId, muted }) => {
+    if (!inRoom(socket, roomId)) return;
     if (!socket.data.isHost) return;
     const room = rooms.get(roomId);
     if (!room) return;
@@ -200,37 +239,29 @@ io.on('connection', (socket) => {
 
   // Host-only: ask a participant to mute their microphone
   socket.on('mute-participant', ({ roomId, targetSocketId }) => {
+    if (!inRoom(socket, roomId)) return;
     if (!socket.data.isHost) return;
     io.to(targetSocketId).emit('muted-by-host', {
       byName: socket.data.userName || 'the host'
     });
   });
 
-  // Handle chat messages
-  socket.on('chat-message', ({ roomId, message, userName, userId, timestamp }, callback) => {
-    // Log metadata only - chat content is private and never written to logs
-    console.log(`Chat message sent in room ${roomId}`);
+  // Handle chat messages. Only members of the room can send; sender identity
+  // comes from the server-side record, never from the client payload.
+  socket.on('chat-message', ({ roomId, message, timestamp } = {}, callback) => {
+    const reply = (res) => { if (typeof callback === 'function') callback(res); };
+    if (!inRoom(socket, roomId)) return reply({ success: false, error: 'not in room' });
+    const text = typeof message === 'string' ? message.slice(0, MAX_CHAT) : '';
+    if (!text.trim()) return reply({ success: false, error: 'empty message' });
 
-    // Ensure socket is in the room
-    if (!socket.rooms.has(roomId)) {
-      socket.join(roomId);
-    }
-
-    // Broadcast to all users in the room (including sender)
-    const messageData = {
-      message,
-      userName,
-      userId,
+    io.to(roomId).emit('chat-message', {
+      message: text,
+      userName: socket.data.userName || 'Guest',
+      userId: socket.data.userId || '',
       socketId: socket.id,
-      timestamp: timestamp || Date.now()
-    };
-
-    io.to(roomId).emit('chat-message', messageData);
-    
-    // Send acknowledgment
-    if (callback) {
-      callback({ success: true });
-    }
+      timestamp: typeof timestamp === 'number' ? timestamp : Date.now()
+    });
+    reply({ success: true });
   });
 
   // Handle user leaving

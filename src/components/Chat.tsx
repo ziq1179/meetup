@@ -229,7 +229,7 @@ export default function Chat({ socket, roomId, userName, userId, isOpen, onToggl
     return (
       <button
         onClick={onToggle}
-        className="absolute right-3 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] z-40 p-2.5 rounded-full bg-primary-100 hover:bg-primary-200 active:bg-primary-300 text-primary-700 transition-all shadow-md sm:right-4 sm:bottom-24"
+        className="absolute right-3 bottom-[calc(var(--controls-h,6rem)+0.5rem)] z-40 p-2.5 rounded-full bg-primary-100 hover:bg-primary-200 active:bg-primary-300 text-primary-700 transition-all shadow-md sm:right-4 sm:bottom-[calc(var(--controls-h,6rem)+0.5rem)]"
         title="Open Chat"
       >
         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -246,7 +246,7 @@ export default function Chat({ socket, roomId, userName, userId, isOpen, onToggl
 
   return (
     <div 
-      className="absolute inset-x-2 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] h-[45dvh] bg-white backdrop-blur-md border-2 border-primary-200 rounded-lg flex flex-col z-50 shadow-2xl sm:inset-x-auto sm:bottom-24 sm:right-0 sm:w-80 sm:h-96"
+      className="absolute inset-x-2 bottom-[calc(var(--controls-h,6rem)+0.5rem)] h-[45dvh] bg-white backdrop-blur-md border-2 border-primary-200 rounded-lg flex flex-col z-50 shadow-2xl sm:inset-x-auto sm:bottom-[calc(var(--controls-h,6rem)+0.5rem)] sm:right-0 sm:w-80 sm:h-96"
       style={{ 
         maxHeight: 'calc(100dvh - 120px)', // Prevent overflow
         overflow: 'hidden' // Contain scrolling within chat panel

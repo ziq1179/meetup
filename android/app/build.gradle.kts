@@ -1,7 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Signing secrets live in android/keystore.properties (git-ignored) or environment
+// variables, never in this file.
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("android/keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun secret(key: String, env: String): String? =
+    keystoreProps.getProperty(key) ?: System.getenv(env)
 
 android {
     namespace = "com.streamspace.meetup"
@@ -11,23 +22,27 @@ android {
         applicationId = "com.streamspace.meetup"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     signingConfigs {
         create("meetup") {
-            storeFile = file("../meetup-release.jks")
-            storePassword = "meetuppermanent"
-            keyAlias = "meetup"
-            keyPassword = "meetuppermanent"
+            val path = secret("storeFile", "MEETUP_STORE_FILE")
+            if (path != null) {
+                storeFile = rootProject.file(path)
+                storePassword = secret("storePassword", "MEETUP_STORE_PASSWORD")
+                keyAlias = secret("keyAlias", "MEETUP_KEY_ALIAS")
+                keyPassword = secret("keyPassword", "MEETUP_KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("meetup")
+            val cfg = signingConfigs.getByName("meetup")
+            if (cfg.storeFile != null) signingConfig = cfg
         }
     }
 
