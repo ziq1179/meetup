@@ -36,12 +36,12 @@ private fun isAppUri(uri: Uri?): Boolean =
         uri.scheme == "https" &&
         uri.host.equals(ALLOWED_HOST, ignoreCase = true) &&
         (uri.port == -1 || uri.port == 443)
-private const val ORANGE = 0xFFEA580C.toInt()
+private const val ORANGE = 0xFFC2410C.toInt()   // darker orange: white text on it passes AA contrast
 private const val ORANGE_DARK = 0xFF7C2D12.toInt()
 private const val ORANGE_LIGHT = 0xFFFFEDD5.toInt()
 
 /**
- * StreamSpace meeting app: home screen with saved rooms + a WebView meeting
+ * Meetup app: home screen with saved rooms + a WebView meeting
  * surface. Rooms joined through shared links (?room=...) are saved locally and
  * pinned to the home screen.
  */
@@ -107,7 +107,7 @@ class MainActivity : Activity() {
         }
 
         column.addView(TextView(this).apply {
-            text = "StreamSpace"
+            text = "Meetup"
             textSize = 30f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(ORANGE_DARK)
@@ -139,13 +139,6 @@ class MainActivity : Activity() {
         recentsList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(recentsList, matchParent())
 
-        column.addView(TextView(this).apply {
-            text = "Tip: long-press a room to forget it."
-            textSize = 12f
-            setTextColor(0xFFA8A29E.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, dp(20), 0, 0)
-        }, wrapContent(margins(topPx = dp(12))))
 
         home.addView(column, matchParent())
         container.addView(home)
@@ -159,36 +152,57 @@ class MainActivity : Activity() {
             recentsList.addView(TextView(this).apply {
                 text = "No rooms yet.\nJoin through a shared link and it will appear here."
                 textSize = 13f
-                setTextColor(0xFFA8A29E.toInt())
+                setTextColor(0xFF78716C.toInt())
                 gravity = Gravity.CENTER
                 setPadding(0, dp(8), 0, dp(8))
             }, wrapContent())
             return
         }
         for (entry in rooms) {
+            val forget = {
+                RoomStore.removeRoom(this@MainActivity, entry.room)
+                refreshRecents()
+                Toast.makeText(this@MainActivity, "Removed \"${entry.room}\"", Toast.LENGTH_SHORT).show()
+            }
             recentsList.addView(
                 LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     setBackgroundColor(ORANGE_LIGHT)
-                    setPadding(dp(14), dp(10), dp(14), dp(10))
-                    addView(TextView(this@MainActivity).apply {
-                        text = entry.room
-                        textSize = 15f
-                        setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(ORANGE_DARK)
-                    })
-                    addView(TextView(this@MainActivity).apply {
-                        text = formatRelative(entry.joinedAt)
-                        textSize = 11f
-                        setTextColor(0xFFC2410C.toInt())
-                    })
+                    setPadding(dp(14), 0, 0, 0)
+                    minimumHeight = dp(56)
+                    addView(
+                        LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(0, dp(10), 0, dp(10))
+                            addView(TextView(this@MainActivity).apply {
+                                text = entry.room
+                                textSize = 15f
+                                setTypeface(typeface, Typeface.BOLD)
+                                setTextColor(ORANGE_DARK)
+                            })
+                            addView(TextView(this@MainActivity).apply {
+                                text = formatRelative(entry.joinedAt)
+                                textSize = 12f
+                                setTextColor(0xFF9A3412.toInt())
+                            })
+                        },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    )
+                    // Visible 48dp remove button (long-press still works too)
+                    addView(
+                        TextView(this@MainActivity).apply {
+                            text = "\u2715"
+                            textSize = 18f
+                            gravity = Gravity.CENTER
+                            setTextColor(ORANGE_DARK)
+                            contentDescription = "Remove room ${entry.room}"
+                            setOnClickListener { forget() }
+                        },
+                        LinearLayout.LayoutParams(dp(48), dp(48))
+                    )
                     setOnClickListener { openRoom(entry.room) }
-                    setOnLongClickListener {
-                        RoomStore.removeRoom(this@MainActivity, entry.room)
-                        refreshRecents()
-                        Toast.makeText(this@MainActivity, "Removed \"${entry.room}\"", Toast.LENGTH_SHORT).show()
-                        true
-                    }
+                    setOnLongClickListener { forget(); true }
                 },
                 LinearLayout.LayoutParams(MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(8)) }
             )

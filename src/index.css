@@ -36,6 +36,15 @@ body.meeting-active {
   -webkit-overflow-scrolling: touch;
 }
 
+/* Gallery tiles keep each camera's real shape (set via --ar from the video's
+   size) and sit centred in their grid cell, so faces are not cropped into
+   tall slivers or stretched wide. --cell-w/--cell-h come from the grid. */
+.meeting-grid-tile {
+  width: min(var(--cell-w, 100%), calc(var(--cell-h, 100%) * var(--ar, 1.3333)));
+  aspect-ratio: var(--ar, 1.3333);
+  place-self: center;
+}
+
 /* Spotlight buttons use solid icons; a soft shadow keeps them legible on top
    of video, and a small hover pop makes the control feel responsive. */
 .meeting-focus-icon {

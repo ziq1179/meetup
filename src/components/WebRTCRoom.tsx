@@ -59,6 +59,31 @@ interface FloatingReaction {
   swirlAlt: boolean // mirrored swirl direction for variety
 }
 
+const DEFAULT_AR = 4 / 3
+const clampAr = (ar: number) => Math.min(1.78, Math.max(0.75, ar))
+
+// Pick the column count that gives the biggest tiles for the current screen
+// shape and the participants' camera aspect ratio, so everyone fits without
+// scrolling and faces are not cropped into tall slivers.
+function computeGrid(n: number, W: number, H: number, ar: number, gap = 12, minCellH = 130) {
+  if (!W || !H || n <= 1) return { cols: 1, cellW: Math.max(W, 0), cellH: Math.max(H, 0), scroll: false }
+  let best = { cols: 1, area: -1, cellW: 0, cellH: 0 }
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols)
+    const cellW = (W - gap * (cols - 1)) / cols
+    const cellH = (H - gap * (rows - 1)) / rows
+    if (cellW <= 0 || cellH <= 0) continue
+    const tw = Math.min(cellW, cellH * ar)
+    const area = tw * (tw / ar)
+    if (area > best.area + 1) best = { cols, area, cellW, cellH }
+  }
+  if (best.cellH >= minCellH) return { cols: best.cols, cellW: best.cellW, cellH: best.cellH, scroll: false }
+  // Too many people to fit: fixed-height rows and let the list scroll.
+  const cols = Math.max(1, Math.min(n, Math.floor((W + gap) / (150 + gap))))
+  const cellW = (W - gap * (cols - 1)) / cols
+  return { cols, cellW, cellH: Math.max(minCellH, cellW / ar), scroll: true }
+}
+
 export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }: WebRTCRoomProps) {
   const localVideoRef = useRef<HTMLVideoElement>(null)
   const socketRef = useRef<Socket | null>(null)
@@ -66,21 +91,80 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
   const webrtcManagerRef = useRef<WebRTCManager | null>(null)
   const sfuManagerRef = useRef<WebRTCSFUManager | null>(null)
   const useSFU = SFU_CONFIG.enabled
-  // The control bar wraps onto two rows on narrow phones, so popups, the chat
-  // button and the video list measure its real height instead of assuming one.
+  // Header and control bar heights are measured (not assumed), so offsets stay
+  // right when the bar wraps, on notched phones, and while the chrome auto-hides.
   const [controlsEl, setControlsEl] = useState<HTMLDivElement | null>(null)
+  const [headerEl, setHeaderEl] = useState<HTMLDivElement | null>(null)
+  const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null)
+  const [gridDims, setGridDims] = useState({ w: 0, h: 0 })
+  const [avgAr, setAvgAr] = useState(DEFAULT_AR)
+  const arMapRef = useRef<Map<string, number>>(new Map())
+  const [landscapePhone, setLandscapePhone] = useState(false)
+  const [chromeVisible, setChromeVisible] = useState(true)
+  const [revealTick, setRevealTick] = useState(0)
+  const [showMore, setShowMore] = useState(false)
+  const moreRef = useRef<HTMLDivElement>(null)
+  const [leaveArmed, setLeaveArmed] = useState(false)
+  const chromeHidden = landscapePhone && !chromeVisible
+
   useEffect(() => {
-    if (!controlsEl) return
     const root = document.documentElement
-    const update = () => root.style.setProperty('--controls-h', `${controlsEl.offsetHeight}px`)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(controlsEl)
+    const observers: ResizeObserver[] = []
+    const pairs: Array<[HTMLDivElement | null, string]> = [[controlsEl, '--controls-h'], [headerEl, '--header-h']]
+    pairs.forEach(([el, name]) => {
+      if (!el) return
+      const update = () => root.style.setProperty(name, chromeHidden ? '0px' : `${el.offsetHeight}px`)
+      update()
+      const ro = new ResizeObserver(update)
+      ro.observe(el)
+      observers.push(ro)
+    })
     return () => {
-      observer.disconnect()
+      observers.forEach((o) => o.disconnect())
       root.style.removeProperty('--controls-h')
+      root.style.removeProperty('--header-h')
     }
-  }, [controlsEl])
+  }, [controlsEl, headerEl, chromeHidden])
+
+  useEffect(() => {
+    if (!gridEl) return
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0].contentRect
+      setGridDims((d) => (Math.abs(d.w - r.width) < 1 && Math.abs(d.h - r.height) < 1 ? d : { w: r.width, h: r.height }))
+    })
+    ro.observe(gridEl)
+    return () => ro.disconnect()
+  }, [gridEl])
+
+  const reportAr = useCallback((id: string, ar: number) => {
+    arMapRef.current.set(id, ar)
+    const vals = Array.from(arMapRef.current.values())
+    const avg = vals.reduce((x, y) => x + y, 0) / vals.length
+    setAvgAr((cur) => (Math.abs(cur - avg) < 0.03 ? cur : Math.round(avg * 100) / 100))
+  }, [])
+
+  useEffect(() => {
+    if (!leaveArmed) return
+    const t = setTimeout(() => setLeaveArmed(false), 3000)
+    return () => clearTimeout(t)
+  }, [leaveArmed])
+
+  useEffect(() => {
+    if (!showMore) return
+    const close = (e: PointerEvent) => {
+      if (!moreRef.current?.contains(e.target as Node)) setShowMore(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [showMore])
+
+  useEffect(() => {
+    const mq = window.matchMedia('(orientation: landscape) and (max-height: 520px)')
+    const update = () => setLandscapePhone(mq.matches)
+    update()
+    mq.addEventListener('change', update)
+    return () => mq.removeEventListener('change', update)
+  }, [])
   const [isMuted, setIsMuted] = useState(false)
   const [isVideoMuted, setIsVideoMuted] = useState(isAudioOnly)
   const [isScreenSharing, setIsScreenSharing] = useState(false)
@@ -104,6 +188,22 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
   const [notice, setNotice] = useState<string | null>(null)
   // Emoji reactions: palette visibility + the reactions currently floating up
   const [showReactions, setShowReactions] = useState(false)
+  // Landscape phones: fade the header and bar away after a few idle seconds so
+  // video gets the whole screen; any tap on the video brings them back.
+  const popupOpen = isChatOpen || showInviteDropdown || showReactions || showMore
+  useEffect(() => {
+    if (!landscapePhone || popupOpen) {
+      setChromeVisible(true)
+      return
+    }
+    const t = setTimeout(() => setChromeVisible(false), 4000)
+    return () => clearTimeout(t)
+  }, [landscapePhone, popupOpen, revealTick])
+  const revealChrome = () => {
+    if (!landscapePhone) return
+    setChromeVisible(true)
+    setRevealTick((t) => t + 1)
+  }
   const [reactions, setReactions] = useState<FloatingReaction[]>([])
   const reactionTimersRef = useRef<number[]>([])
   const reactionPaletteTimerRef = useRef<number | null>(null)
@@ -740,7 +840,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         ? 'meeting-focused-tile relative bg-gray-100 rounded-lg overflow-hidden border-2 border-primary-400 shadow-xl order-1 row-start-1 min-h-0'
         : isFocusMode
           ? 'meeting-thumb relative bg-gray-100 rounded-lg overflow-hidden border-2 border-primary-200 shadow-lg order-2 row-start-2 w-40 h-24 shrink-0 cursor-pointer hover:border-primary-400'
-          : 'relative bg-gray-100 rounded-lg overflow-hidden border-2 border-primary-200 shadow-lg'
+          : 'meeting-grid-tile relative bg-gray-100 rounded-lg overflow-hidden border-2 border-primary-200 shadow-lg'
 
       if (cameraOff) {
         const avatarWrap = document.createElement('div')
@@ -774,12 +874,22 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         videoElement.srcObject = participant.stream
         videoElement.setAttribute('data-socket-id', participant.socketId)
         container.appendChild(videoElement)
+        // Match the tile to the camera's real shape (clamped) so faces are not cropped.
+        const knownAr = arMapRef.current.get(participant.socketId)
+        if (knownAr) container.style.setProperty('--ar', knownAr.toFixed(3))
+        const syncAr = () => {
+          if (!videoElement.videoWidth || !videoElement.videoHeight) return
+          const ar = clampAr(videoElement.videoWidth / videoElement.videoHeight)
+          container.style.setProperty('--ar', ar.toFixed(3))
+          reportAr(participant.socketId, ar)
+        }
+        videoElement.addEventListener('loadedmetadata', syncAr)
+        videoElement.addEventListener('resize', syncAr)
+        syncAr()
       }
 
       const label = document.createElement('div')
-      label.className = participantIsFocused
-        ? 'absolute bottom-2 left-2 bg-primary-600 text-white px-2 py-1 rounded text-sm font-medium shadow-md'
-        : 'absolute bottom-1 left-1 bg-primary-600 text-white px-1.5 py-0.5 rounded text-[10px] font-medium shadow-md'
+      label.className = 'absolute bottom-2 left-2 max-w-[75%] truncate bg-primary-700 text-white px-2 py-1 rounded text-xs sm:text-sm font-medium shadow-md'
       label.textContent = participant.userName || 'Participant'
       container.appendChild(label)
 
@@ -790,8 +900,10 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         : `${FOCUS_ICON}<span>Focus</span>`
       focusBtn.title = participantIsFocused ? 'Show all participants' : 'Spotlight this video'
       focusBtn.className = participantIsFocused
-        ? 'meeting-exit-focus absolute top-2 right-2 z-10 flex items-center gap-1.5 bg-white/90 hover:bg-white text-gray-900 text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md font-medium'
-        : 'absolute top-1.5 right-1.5 z-10 flex items-center gap-1 bg-primary-600 hover:bg-primary-700 text-white text-[10px] px-2 py-1 rounded-full shadow-md font-medium'
+        ? 'meeting-exit-focus absolute top-2 right-2 z-10 flex min-h-[40px] items-center gap-1.5 bg-white/90 hover:bg-white text-gray-900 text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md font-medium'
+        : isFocusMode
+          ? 'absolute top-1.5 right-1.5 z-10 flex items-center gap-1 bg-primary-700 hover:bg-primary-800 text-white text-xs px-2 py-1 rounded-full shadow-md font-medium'
+          : 'absolute top-2 right-2 z-10 flex min-h-[40px] items-center gap-1.5 bg-primary-700 hover:bg-primary-800 text-white text-xs px-3 py-1.5 rounded-full shadow-md font-medium'
       focusBtn.onclick = (e) => {
         e.stopPropagation()
         setFocusedSocketId(participantIsFocused ? null : participant.socketId)
@@ -810,8 +922,10 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         muteBtn.title = `Mute ${participant.userName || 'participant'}`
         muteBtn.textContent = participant.audioEnabled === false ? '✓ Muted' : '🔇 Mute'
         muteBtn.className = `${participantIsFocused
-          ? 'absolute top-2 left-2 z-10 bg-white/90 hover:bg-white text-gray-900 text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md font-medium'
-          : 'absolute top-1.5 left-1.5 z-10 bg-white/90 hover:bg-white text-gray-900 text-[10px] px-2 py-1 rounded-full shadow-md font-medium'} meeting-host-mute`
+          ? 'absolute top-2 left-2 z-10 min-h-[40px] bg-white/95 hover:bg-white text-gray-900 text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md font-medium'
+          : isFocusMode
+            ? 'absolute top-1.5 left-1.5 z-10 bg-white/95 hover:bg-white text-gray-900 text-xs px-2 py-1 rounded-full shadow-md font-medium'
+            : 'absolute top-2 left-2 z-10 min-h-[40px] bg-white/95 hover:bg-white text-gray-900 text-xs px-3 py-1.5 rounded-full shadow-md font-medium'} meeting-host-mute`
         muteBtn.onclick = (e) => {
           e.stopPropagation()
           socketRef.current?.emit('mute-participant', {
@@ -825,7 +939,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
       // Mic-off indicator for everyone (host and participants see this)
       if (participant.audioEnabled === false) {
         const micBadge = document.createElement('div')
-        micBadge.className = 'absolute bottom-1 right-1 z-10 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center text-[10px] shadow-md'
+        micBadge.className = 'absolute bottom-1 right-1 z-10 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center text-xs shadow-md'
         micBadge.textContent = '🔇'
         container.appendChild(micBadge)
       }
@@ -836,7 +950,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         const weakBadge = document.createElement('div')
         weakBadge.className = participantIsFocused
           ? 'absolute top-10 left-1/2 z-10 -translate-x-1/2 bg-red-600 text-white text-xs font-semibold px-2 py-1 rounded-full shadow-md'
-          : 'absolute bottom-1 left-1/2 z-10 -translate-x-1/2 bg-red-600 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded-full shadow-md'
+          : 'absolute bottom-1 left-1/2 z-10 -translate-x-1/2 bg-red-600 text-white text-xs font-semibold px-1.5 py-0.5 rounded-full shadow-md'
         weakBadge.textContent = peerQuality === 'critical' ? '⚠ Disconnecting' : '⚠ Weak connection'
         weakBadge.title = `${participant.userName || 'Participant'} has a ${peerQuality} connection`
         container.appendChild(weakBadge)
@@ -891,7 +1005,36 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
         remoteVideoContainerRef.current.appendChild(container)
       }
     })
-  }, [participants, focusTarget, isFocusMode, isHost, roomName, poorPeers, badPeerIds])
+  }, [participants, focusTarget, isFocusMode, isHost, roomName, poorPeers, badPeerIds, reportAr])
+
+  // Declared after the remote-tile effect so it always sees the freshly built tiles.
+  useEffect(() => {
+    if (!gridEl || isFocusMode) return
+    const tiles = Array.from(gridEl.querySelectorAll<HTMLElement>('.meeting-grid-tile'))
+    const n = tiles.length
+    const g = computeGrid(n, gridDims.w, gridDims.h, avgAr)
+    const rem = n % g.cols
+    const shift = rem ? ((g.cols - rem) * (g.cellW + 12)) / 2 : 0
+    tiles.forEach((t, i) => t.style.setProperty('translate', rem && i >= n - rem ? `${shift}px 0` : ''))
+  })
+
+  useEffect(() => {
+    const v = localVideoRef.current
+    if (!v) return
+    const sync = () => {
+      if (!v.videoWidth || !v.videoHeight) return
+      const ar = clampAr(v.videoWidth / v.videoHeight)
+      v.parentElement?.style.setProperty('--ar', ar.toFixed(3))
+      reportAr('local', ar)
+    }
+    v.addEventListener('loadedmetadata', sync)
+    v.addEventListener('resize', sync)
+    sync()
+    return () => {
+      v.removeEventListener('loadedmetadata', sync)
+      v.removeEventListener('resize', sync)
+    }
+  }, [reportAr])
 
   const toggleMute = () => {
     const newMutedState = !isMuted
@@ -1331,11 +1474,20 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
     }
   }, [roomName])
 
+  const requestLeave = () => {
+    if (leaveArmed) {
+      setLeaveArmed(false)
+      handleLeave()
+    } else {
+      setLeaveArmed(true)
+    }
+  }
+
   return (
     <div className={`meeting-room h-screen w-screen relative bg-white flex flex-col overflow-hidden ${isFocusMode ? 'meeting-focus-active' : ''}`} style={{ height: '100dvh' }}>
       {/* Header */}
-      <div className="meeting-header absolute top-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-b border-primary-200 shadow-sm" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
-        <div className="flex items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4">
+      <div ref={setHeaderEl} className={`meeting-header absolute top-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-b border-primary-200 shadow-sm transition-transform duration-200 ${chromeHidden ? '-translate-y-full pointer-events-none' : ''}`} style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+        <div className="flex items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4 [@media(max-height:520px)]:py-1.5 [@media(max-height:520px)]:sm:py-1.5">
           <div className="flex items-center gap-2 sm:gap-4 min-w-0">
             <div className="flex items-center gap-1.5 shrink-0 sm:pr-3 sm:mr-1 sm:border-r sm:border-primary-200">
               <span className="w-2 h-2 rounded-full bg-primary-500"></span>
@@ -1348,10 +1500,11 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
                 <div className="relative" ref={inviteDropdownRef}>
                   <button
                     onClick={() => setShowInviteDropdown(!showInviteDropdown)}
-                    className="p-1.5 bg-primary-100 hover:bg-primary-200 text-primary-700 rounded transition"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center bg-primary-100 hover:bg-primary-200 text-primary-700 rounded-lg transition"
                     title="Share invite link"
+                    aria-label="Share invite link"
                   >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
                     </svg>
                   </button>
@@ -1364,7 +1517,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
                           <h3 className="text-sm font-semibold text-gray-900">Invite to Meeting</h3>
                           <button
                             onClick={() => setShowInviteDropdown(false)}
-                            className="text-gray-400 hover:text-gray-600 transition"
+                            className="text-gray-500 hover:text-gray-600 transition"
                             title="Close"
                           >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1421,34 +1574,26 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
             {participantArray.length > 0 && (
               <div className="text-gray-900 shrink-0">
                 <p className="hidden text-sm text-gray-600 sm:block">Participants</p>
-                <p className="text-sm font-semibold text-primary-700 sm:text-lg">{participantArray.length + 1}</p>
+                <p className="flex items-center gap-1 text-sm font-semibold text-primary-700 sm:text-lg" title="Participants" aria-label={`${participantArray.length + 1} participants`}>
+                  <svg className="h-4 w-4 sm:hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                  </svg>
+                  {participantArray.length + 1}
+                </p>
               </div>
             )}
             {isHost && (
               <span
                 title="You are the host — you can mute any participant"
-                className="shrink-0 rounded-full bg-primary-100 border border-primary-300 text-primary-700 text-[10px] sm:text-xs font-semibold px-2 py-0.5"
+                className="shrink-0 rounded-full bg-primary-100 border border-primary-300 text-primary-700 text-xs sm:text-xs font-semibold px-2 py-0.5"
               >
                 Host
               </span>
             )}
-            {isHost && (
-              <button
-                onClick={() => {
-                  setLiveReport(buildReport(Date.now()))
-                  setReportOpen(true)
-                }}
-                title="Meeting report"
-                aria-label="Meeting report"
-                className="shrink-0 rounded-full bg-primary-100 border border-primary-300 text-primary-700 text-xs px-2 py-0.5 hover:bg-primary-200"
-              >
-                📋
-              </button>
-            )}
             {raisedByNames.length > 0 && (
               <span
                 title={`Hand raised by ${raisedByNames.join(', ')}`}
-                className="shrink-0 max-w-[8rem] truncate rounded-full bg-amber-100 border border-amber-300 text-amber-800 text-[10px] sm:max-w-[16rem] sm:text-xs font-semibold px-2 py-0.5"
+                className="shrink-0 max-w-[8rem] truncate rounded-full bg-amber-100 border border-amber-300 text-amber-800 text-xs sm:max-w-[16rem] sm:text-xs font-semibold px-2 py-0.5"
               >
                 <span className="sm:hidden">
                   ✋ {raisedByNames[0]}
@@ -1460,7 +1605,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
             {roomSoundMuted && (
               <span
                 title="Reaction sounds are muted for everyone"
-                className="shrink-0 rounded-full bg-gray-100 border border-gray-300 text-gray-600 text-[10px] sm:text-xs font-semibold px-2 py-0.5"
+                className="shrink-0 rounded-full bg-gray-100 border border-gray-300 text-gray-600 text-xs sm:text-xs font-semibold px-2 py-0.5"
               >
                 🔇
               </span>
@@ -1472,9 +1617,9 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
               </div>
             )}
             {isRecording && (
-              <div className="hidden items-center gap-2 bg-red-500/20 border border-red-500/50 rounded-lg px-3 py-1.5 sm:flex">
+              <div className="flex shrink-0 items-center gap-1.5 bg-red-500/10 border border-red-500/50 rounded-full px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5" role="status">
                 <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
-                <span className="text-red-400 text-sm font-medium">Recording</span>
+                <span className="text-red-700 text-xs font-semibold sm:text-sm"><span className="sm:hidden">REC</span><span className="hidden sm:inline">Recording</span></span>
               </div>
             )}
             {useSFU && (
@@ -1489,13 +1634,14 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
             )}
           </div>
           <button
-            onClick={handleLeave}
-            className="meeting-leave-btn bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-lg font-medium transition flex items-center gap-2 shrink-0 sm:px-4"
+            onClick={requestLeave}
+            aria-label={leaveArmed ? 'Tap again to leave the meeting' : 'Leave meeting'}
+            className={`meeting-leave-btn min-h-[44px] ${leaveArmed ? 'bg-red-800 ring-2 ring-red-300' : 'bg-red-600 hover:bg-red-700'} text-white px-3 py-2 rounded-lg font-medium transition flex items-center gap-2 shrink-0 sm:px-4`}
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
-            <span className="hidden sm:inline">Leave</span>
+            <span className="text-sm">{leaveArmed ? 'Tap to leave' : 'Leave'}</span>
           </button>
         </div>
       </div>
@@ -1540,16 +1686,29 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
       )}
 
       {/* Video Grid — spotlight layout focuses one tile and strips the rest to the bottom */}
-      <div className="meeting-video-grid flex-1 p-2 pt-16 grid gap-3 overflow-auto scroll-container sm:p-4 sm:pt-20 sm:pb-24" style={isFocusMode ? {
-        gridTemplateRows: 'minmax(0, 1fr) auto',
-        maxWidth: '100vw',
-        paddingBottom: 'calc(var(--controls-h, 6rem) + 0.5rem)'
-      } : {
-        gridTemplateColumns: `repeat(auto-fit, minmax(min(280px, 100%), 1fr))`,
-        gridAutoRows: 'minmax(200px, 1fr)',
-        maxWidth: '100vw',
-        paddingBottom: 'calc(var(--controls-h, 6rem) + 0.5rem)'
-      }}>
+      <div
+        ref={setGridEl}
+        onPointerDown={revealChrome}
+        className="meeting-video-grid flex-1 p-2 grid gap-3 overflow-auto scroll-container sm:p-4"
+        style={isFocusMode ? {
+          gridTemplateRows: 'minmax(0, 1fr) auto',
+          maxWidth: '100vw',
+          paddingTop: 'calc(var(--header-h, 4rem) + 0.5rem)',
+          paddingBottom: 'calc(var(--controls-h, 6rem) + 0.5rem)'
+        } : (() => {
+          const tiles = 1 + participantArray.filter((p) => p.stream).length
+          const g = computeGrid(tiles, gridDims.w, gridDims.h, avgAr)
+          return {
+            gridTemplateColumns: `repeat(${g.cols}, minmax(0, 1fr))`,
+            gridAutoRows: g.scroll ? `${Math.round(g.cellH)}px` : 'minmax(0, 1fr)',
+            maxWidth: '100vw',
+            paddingTop: 'calc(var(--header-h, 4rem) + 0.5rem)',
+            paddingBottom: 'calc(var(--controls-h, 6rem) + 0.5rem)',
+            ['--cell-w' as string]: `${Math.round(g.cellW)}px`,
+            ['--cell-h' as string]: `${Math.round(g.cellH)}px`
+          } as React.CSSProperties
+        })()}
+      >
         {/* Local Video */}
         <div
           onDoubleClick={() => emitReaction('👍')}
@@ -1559,7 +1718,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
           ? 'meeting-focused-tile order-1 row-start-1 min-h-0 border-primary-400'
           : isFocusMode
             ? 'meeting-thumb order-2 row-start-2 w-40 h-24 shrink-0 cursor-pointer hover:border-primary-400 border-primary-200'
-            : 'border-primary-200'
+            : 'border-primary-200 meeting-grid-tile'
         } relative bg-gray-100 rounded-lg overflow-hidden border-2 shadow-lg touch-manipulation`}>
           <video
             ref={localVideoRef}
@@ -1568,7 +1727,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
             muted
             className={focusTarget === 'local' ? 'w-full h-full object-contain' : 'w-full h-full object-cover'}
           />
-          <div className="absolute bottom-2 left-2 bg-primary-600 text-white px-2 py-1 rounded text-sm font-medium shadow-md">
+          <div className="absolute bottom-2 left-2 max-w-[75%] truncate bg-primary-700 text-white px-2 py-1 rounded text-xs sm:text-sm font-medium shadow-md">
             {userName} (You)
           </div>
           {isVideoMuted && !isScreenSharing && (
@@ -1609,7 +1768,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
               <button
                 onClick={() => setFocusedSocketId(null)}
                 title="Show all participants"
-                className="meeting-exit-focus absolute top-2 right-2 z-10 flex items-center gap-1.5 bg-white/90 hover:bg-white text-gray-900 text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md font-medium"
+                className="meeting-exit-focus absolute top-2 right-2 z-10 flex min-h-[40px] items-center gap-1.5 bg-white/90 hover:bg-white text-gray-900 text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md font-medium"
               >
                 <span dangerouslySetInnerHTML={{ __html: SHOW_ALL_ICON }} />
                 <span>Show all</span>
@@ -1627,7 +1786,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
             <button
               onClick={() => setFocusedSocketId('local')}
               title={isScreenSharing ? 'You are sharing' : 'Spotlight your video'}
-              className="absolute top-2 right-2 z-10 flex items-center gap-1.5 bg-primary-600 hover:bg-primary-700 text-white text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md font-medium"
+              className={`absolute top-2 right-2 z-10 flex ${isFocusMode ? '' : 'min-h-[40px]'} items-center gap-1.5 bg-primary-700 hover:bg-primary-800 text-white text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md font-medium`}
             >
               <span dangerouslySetInnerHTML={{ __html: FOCUS_ICON }} />
               <span>Focus</span>
@@ -1698,7 +1857,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
           >
             <div className={`flex flex-col items-center ${reaction.swirlAlt ? 'animate-reaction-swirl-alt' : 'animate-reaction-swirl'}`}>
               <span className="text-4xl drop-shadow-lg sm:text-5xl">{reaction.emoji}</span>
-              <span className="mt-0.5 max-w-[7rem] truncate rounded-full bg-gray-900/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
+              <span className="mt-0.5 max-w-[7rem] truncate rounded-full bg-gray-900/75 px-1.5 py-0.5 text-xs font-medium text-white">
                 {reaction.userName}
               </span>
             </div>
@@ -1728,7 +1887,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
               aria-label={soundButtonTitle}
               aria-pressed={soundIsOff}
               className={`h-8 w-8 rounded-full text-base leading-none transition-colors hover:bg-primary-100 sm:h-10 sm:w-10 sm:text-lg ${
-                soundIsOff ? 'text-gray-400' : 'text-primary-700'
+                soundIsOff ? 'text-gray-500' : 'text-primary-700'
               }`}
             >
               {soundIsOff ? '🔇' : '🔊'}
@@ -1738,11 +1897,11 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
       )}
 
       {/* Controls */}
-      <div ref={setControlsEl} className="absolute bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-primary-200 shadow-lg" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-        <div className="flex flex-wrap items-center justify-center gap-2 px-2 py-3 sm:gap-4 sm:px-6 sm:py-4">
+      <div ref={setControlsEl} className={`absolute bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-primary-200 shadow-lg transition-transform duration-200 ${chromeHidden ? 'translate-y-full pointer-events-none' : ''}`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+        <div className="flex flex-nowrap items-center justify-center gap-1.5 px-2 py-2 sm:gap-3 sm:px-6 sm:py-3 [@media(max-height:520px)]:py-1 [@media(max-height:520px)]:sm:py-1">
           <button
             onClick={toggleMute}
-            className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3 py-2 transition-all sm:px-4 sm:py-3 ${
+            className={`flex h-14 min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-2xl px-2 transition-all sm:min-w-[64px] sm:px-4 ${
               isMuted 
                 ? 'bg-red-600 hover:bg-red-700 text-white' 
                 : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
@@ -1761,12 +1920,12 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
               </svg>
             )}
-            <span className="text-[10px] font-semibold leading-none">Mic</span>
+            <span className="text-xs font-semibold leading-none">Mic</span>
           </button>
 
           <button
             onClick={toggleVideo}
-            className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3 py-2 transition-all sm:px-4 sm:py-3 ${
+            className={`flex h-14 min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-2xl px-2 transition-all sm:min-w-[64px] sm:px-4 ${
               isVideoMuted 
                 ? 'bg-red-600 hover:bg-red-700 text-white' 
                 : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
@@ -1785,13 +1944,13 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
               </svg>
             )}
-            <span className="text-[10px] font-semibold leading-none">Camera</span>
+            <span className="text-xs font-semibold leading-none">Camera</span>
           </button>
 
           {/* Raise hand */}
           <button
             onClick={toggleHand}
-            className={`p-2.5 rounded-full transition-all sm:p-4 ${
+            className={`flex h-12 w-12 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
               isHandRaised
                 ? 'bg-amber-400 hover:bg-amber-500 text-white ring-2 ring-amber-200'
                 : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
@@ -1800,13 +1959,15 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
             aria-label={isHandRaised ? 'Lower your hand' : 'Raise your hand'}
             aria-pressed={isHandRaised}
           >
-            <span className="block text-xl leading-none sm:text-2xl">✋</span>
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M10.05 4.575a1.575 1.575 0 10-3.15 0v3m3.15-3v-1.5a1.575 1.575 0 013.15 0v1.5m-3.15 0l.075 5.925m3.075.75V4.575m0 0a1.575 1.575 0 013.15 0V15M6.9 7.575a1.575 1.575 0 10-3.15 0v8.175a6.75 6.75 0 006.75 6.75h2.018a5.25 5.25 0 003.712-1.538l1.732-1.732a5.25 5.25 0 001.538-3.712l.003-2.024a.668.668 0 01.198-.471 1.575 1.575 0 10-2.228-2.228 3.818 3.818 0 00-1.12 2.687M6.9 7.575V12m6.27 4.318A4.49 4.49 0 0116.35 15m.002 0h-.002" />
+            </svg>
           </button>
 
           {/* Emoji reactions */}
           <button
             onClick={toggleReactionPalette}
-            className={`p-3 rounded-full transition-all sm:p-4 ${
+            className={`flex h-12 w-12 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
               showReactions
                 ? 'bg-primary-600 hover:bg-primary-700 text-white ring-2 ring-primary-300'
                 : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
@@ -1824,12 +1985,13 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
           {supportsScreenShare && (
           <button
             onClick={toggleScreenShare}
-            className={`p-3 rounded-full transition-all sm:p-4 ${
+            className={`flex h-12 w-12 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
               isScreenSharing 
                 ? 'bg-primary-600 hover:bg-primary-700 text-white' 
                 : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
             }`}
             title={isScreenSharing ? 'Stop sharing' : 'Share screen'}
+            aria-label={isScreenSharing ? 'Stop sharing' : 'Share screen'}
           >
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
@@ -1837,66 +1999,86 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
           </button>
           )}
 
-          {/* Recording Button — also relies on getDisplayMedia */}
-          {supportsScreenShare && (
-          <button
-            onClick={toggleRecording}
-            className={`p-3 rounded-full transition-all sm:p-4 ${
-              isRecording 
-                ? 'bg-red-600 hover:bg-red-700 text-white' 
-                : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
-            }`}
-            title={isRecording ? 'Stop recording' : 'Start recording browser'}
-          >
-            {isRecording ? (
-              <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 20 20">
-                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clipRule="evenodd" />
-              </svg>
-            ) : (
-              <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 20 20">
-                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clipRule="evenodd" />
-              </svg>
-            )}
-          </button>
-          )}
-
-          {/* Fullscreen — not offered on iOS */}
-          {canFullscreen && (
-            <button
-              onClick={toggleFullscreen}
-              className="p-2.5 rounded-full transition-all sm:p-4 bg-primary-100 hover:bg-primary-200 text-primary-700"
-              title={isFullscreen ? 'Exit fullscreen' : 'Go fullscreen'}
-            >
-              {isFullscreen ? (
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 9V5.5A1.5 1.5 0 007.5 4h-3A1.5 1.5 0 003 5.5v3A1.5 1.5 0 004.5 10H8m1 5v3.5a1.5 1.5 0 001.5 1.5h3a1.5 1.5 0 001.5-1.5v-3m0-5V5.5A1.5 1.5 0 0016.5 4h-3A1.5 1.5 0 0112 5.5V9" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.5 13.5H21v6m-4-4l4 4m-4-6h4v3" />
+          {/* More: recording, fullscreen and (host) meeting report live here to keep the bar to one row */}
+          {(supportsScreenShare || canFullscreen || isHost) && (
+            <div className="relative" ref={moreRef}>
+              <button
+                onClick={() => setShowMore((v) => !v)}
+                className={`relative flex h-12 w-12 items-center justify-center rounded-full transition-all sm:h-14 sm:w-14 ${
+                  showMore
+                    ? 'bg-primary-600 hover:bg-primary-700 text-white ring-2 ring-primary-300'
+                    : 'bg-primary-100 hover:bg-primary-200 text-primary-700'
+                }`}
+                title="More options"
+                aria-label="More options"
+                aria-haspopup="menu"
+                aria-expanded={showMore}
+              >
+                <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
                 </svg>
-              ) : (
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V5.5A1.5 1.5 0 015.5 4H8m8 0h2.5A1.5 1.5 0 0120 5.5V8m0 8v2.5a1.5 1.5 0 01-1.5 1.5H16m-8 0H5.5A1.5 1.5 0 014 16.5V14" />
-                </svg>
+                {isRecording && <span className="absolute right-1 top-1 h-3 w-3 animate-pulse rounded-full bg-red-600 ring-2 ring-white" aria-hidden="true" />}
+              </button>
+              {showMore && (
+                <div role="menu" className="absolute bottom-full right-0 z-50 mb-2 w-64 overflow-hidden rounded-2xl border border-primary-200 bg-white py-1 shadow-xl">
+                  {supportsScreenShare && (
+                    <button
+                      role="menuitem"
+                      onClick={() => { toggleRecording(); setShowMore(false) }}
+                      className={`flex min-h-[48px] w-full items-center gap-3 px-4 text-left text-sm font-medium hover:bg-primary-50 ${isRecording ? 'text-red-700' : 'text-gray-900'}`}
+                    >
+                      <svg className="h-6 w-6 shrink-0 text-red-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        {isRecording ? <rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" /> : <circle cx="12" cy="12" r="4" fill="currentColor" />}
+                      </svg>
+                      {isRecording ? 'Stop recording' : 'Record meeting'}
+                    </button>
+                  )}
+                  {canFullscreen && (
+                    <button
+                      role="menuitem"
+                      onClick={() => { toggleFullscreen(); setShowMore(false) }}
+                      className="flex min-h-[48px] w-full items-center gap-3 px-4 text-left text-sm font-medium text-gray-900 hover:bg-primary-50"
+                    >
+                      <span className="shrink-0 text-primary-700" dangerouslySetInnerHTML={{ __html: isFullscreen ? SHOW_ALL_ICON : FOCUS_ICON }} />
+                      {isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                    </button>
+                  )}
+                  {isHost && (
+                    <button
+                      role="menuitem"
+                      onClick={() => {
+                        setLiveReport(buildReport(Date.now()))
+                        setReportOpen(true)
+                        setShowMore(false)
+                      }}
+                      className="flex min-h-[48px] w-full items-center gap-3 px-4 text-left text-sm font-medium text-gray-900 hover:bg-primary-50"
+                    >
+                      <svg className="h-6 w-6 shrink-0 text-primary-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                      Meeting report
+                    </button>
+                  )}
+                </div>
               )}
-            </button>
+            </div>
           )}
         </div>
       </div>
 
       {/* Message Notification Bar */}
-      {!isChatOpen && messageCount > 0 && (
-        <div className="absolute bottom-[calc(var(--controls-h,6.5rem)+0.5rem)] left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1rem)] sm:bottom-[calc(var(--controls-h,6rem)+0.5rem)]">
-          <div className="bg-primary-600 text-white px-4 sm:px-6 py-3 rounded-lg shadow-lg flex items-center gap-2 sm:gap-3 animate-pulse">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-            </svg>
-            <span className="font-medium">
+      {!isChatOpen && !chromeHidden && !showMore && !showReactions && messageCount > 0 && (
+        <div className="absolute bottom-[calc(var(--controls-h,6.5rem)+0.5rem)] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-5rem)]" role="status">
+          <div className="bg-primary-700 text-white pl-4 pr-1.5 py-1.5 rounded-full shadow-lg flex items-center gap-2 whitespace-nowrap">
+            <span className="text-sm font-medium">
               {messageCount} new message{messageCount !== 1 ? 's' : ''}
             </span>
             <button
               onClick={() => setIsChatOpen(true)}
-              className="ml-2 underline hover:no-underline font-semibold"
+              className="min-h-[40px] rounded-full bg-white/20 px-4 text-sm font-semibold hover:bg-white/30"
             >
-              Open Chat
+              Open chat
             </button>
           </div>
         </div>
@@ -1918,6 +2100,7 @@ export default function WebRTCRoom({ roomName, userName, isAudioOnly, onLeave }:
           }}
           onMessageCountChange={setMessageCount}
           onActivity={handleChatActivity}
+          hidden={chromeHidden}
         />
       )}
 

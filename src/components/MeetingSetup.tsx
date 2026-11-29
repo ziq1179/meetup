@@ -36,6 +36,7 @@ export default function MeetingSetup({ onJoin, initialRoomName = '' }: MeetingSe
   const [roomName, setRoomName] = useState(initialRoomName || lastRoom)
   const [userName, setUserName] = useState(lastName)
   const [audioOnly, setAudioOnly] = useState(false)
+  const [copied, setCopied] = useState(false)
 
   const generateRoomName = () => {
     // 16 random characters (~80 bits) from a cryptographic source, so room
@@ -89,7 +90,7 @@ export default function MeetingSetup({ onJoin, initialRoomName = '' }: MeetingSe
               <button
                 type="button"
                 onClick={rejoinLast}
-                className="shrink-0 rounded-full bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700"
+                className="shrink-0 min-h-[44px] rounded-full bg-primary-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-primary-700"
               >
                 Rejoin
               </button>
@@ -130,7 +131,7 @@ export default function MeetingSetup({ onJoin, initialRoomName = '' }: MeetingSe
               <button
                 type="button"
                 onClick={generateRoomName}
-                className="w-full px-4 py-2.5 bg-primary-100 text-primary-700 rounded-lg hover:bg-primary-200 transition font-medium text-sm"
+                className="w-full min-h-[44px] px-4 py-2.5 bg-primary-100 text-primary-800 rounded-lg hover:bg-primary-200 transition font-medium text-sm"
               >
                 Generate room name
               </button>
@@ -165,6 +166,7 @@ export default function MeetingSetup({ onJoin, initialRoomName = '' }: MeetingSe
               <p className="text-xs text-gray-600 mb-2">Or share this invite link:</p>
               <div className="flex items-center gap-2">
                 <input
+                  id="inviteLinkField"
                   type="text"
                   readOnly
                   value={`${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(roomName)}`}
@@ -172,24 +174,36 @@ export default function MeetingSetup({ onJoin, initialRoomName = '' }: MeetingSe
                   onClick={(e) => (e.target as HTMLInputElement).select()}
                 />
                 <button
+                  type="button"
                   onClick={() => {
                     const inviteLink = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(roomName)}`
-                    navigator.clipboard.writeText(inviteLink).then(() => {
-                      alert('Invite link copied to clipboard!')
-                    }).catch(() => {
-                      alert(`Invite Link:\n\n${inviteLink}\n\nPlease copy manually.`)
-                    })
+                    // Clipboard can be blocked or unavailable (insecure origin / WebView).
+                    const selectForManualCopy = () =>
+                      (document.getElementById('inviteLinkField') as HTMLInputElement | null)?.select()
+                    try {
+                      if (!navigator.clipboard?.writeText) {
+                        selectForManualCopy()
+                        return
+                      }
+                      navigator.clipboard.writeText(inviteLink).then(() => {
+                        setCopied(true)
+                        setTimeout(() => setCopied(false), 2000)
+                      }).catch(selectForManualCopy)
+                    } catch {
+                      selectForManualCopy()
+                    }
                   }}
-                  className="px-3 py-2 bg-primary-600 text-white text-xs rounded hover:bg-primary-700 transition"
+                  className="min-h-[44px] min-w-[64px] px-4 bg-primary-600 text-white text-sm rounded hover:bg-primary-700 transition"
                   title="Copy link"
+                  aria-live="polite"
                 >
-                  Copy
+                  {copied ? 'Copied ✓' : 'Copy'}
                 </button>
               </div>
             </div>
           )}
-          <p className="mt-2 text-xs text-gray-400">
-            💡 Tip: Use "Generate room name" for a unique room to avoid moderator requirements
+          <p className="mt-2 text-xs text-gray-500">
+            Tip: "Generate room name" creates a private, hard-to-guess room.
           </p>
         </div>
       </div>

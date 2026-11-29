@@ -19,9 +19,10 @@ interface ChatProps {
   onToggle: () => void
   onMessageCountChange?: (count: number) => void
   onActivity?: (name: string) => void
+  hidden?: boolean
 }
 
-export default function Chat({ socket, roomId, userName, userId, isOpen, onToggle, onMessageCountChange, onActivity }: ChatProps) {
+export default function Chat({ socket, roomId, userName, userId, isOpen, onToggle, onMessageCountChange, onActivity, hidden = false }: ChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [inputMessage, setInputMessage] = useState('')
   const [isConnected, setIsConnected] = useState(false)
@@ -229,7 +230,7 @@ export default function Chat({ socket, roomId, userName, userId, isOpen, onToggl
     return (
       <button
         onClick={onToggle}
-        className="absolute right-3 bottom-[calc(var(--controls-h,6rem)+0.5rem)] z-40 p-2.5 rounded-full bg-primary-100 hover:bg-primary-200 active:bg-primary-300 text-primary-700 transition-all shadow-md sm:right-4 sm:bottom-[calc(var(--controls-h,6rem)+0.5rem)]"
+        className={`absolute right-3 bottom-[calc(var(--controls-h,6rem)+0.5rem)] z-40 flex h-12 w-12 items-center justify-center rounded-full bg-primary-100 hover:bg-primary-200 active:bg-primary-300 text-primary-700 shadow-md transition-all sm:right-4 sm:bottom-[calc(var(--controls-h,6rem)+0.5rem)] ${hidden ? 'pointer-events-none opacity-0' : ''}`}
         title="Open Chat"
       >
         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -308,15 +309,16 @@ export default function Chat({ socket, roomId, userName, userId, isOpen, onToggl
       </div>
 
       {/* Input */}
-      <form onSubmit={sendMessage} className="p-4 border-t border-primary-200 bg-primary-50 relative">
-        <div className="flex gap-2">
+      <form onSubmit={sendMessage} className="p-3 sm:p-4 border-t border-primary-200 bg-primary-50 relative">
+        <div className="flex min-w-0 items-center gap-2">
           {/* Emoji Picker Button */}
-          <div className="relative" ref={emojiPickerRef}>
+          <div className="relative shrink-0" ref={emojiPickerRef}>
             <button
               type="button"
               onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-              className="p-2 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-lg transition"
+              className="flex h-11 w-11 items-center justify-center bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-lg transition"
               title="Add emoji"
+              aria-label="Add emoji"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -356,15 +358,16 @@ export default function Chat({ socket, roomId, userName, userId, isOpen, onToggl
                 }
               }
             }}
-            placeholder="Type a message and press Enter..."
-            className="flex-1 bg-white text-gray-900 border border-gray-300 px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            placeholder="Type a message…"
+            className="min-w-0 flex-1 h-11 bg-white text-gray-900 border border-gray-300 px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             autoFocus={typeof window !== 'undefined' && window.matchMedia?.('(hover: hover) and (pointer: fine)').matches}
           />
           <button
             type="submit"
             disabled={!inputMessage.trim() || !isConnected}
-            className="bg-primary-600 hover:bg-primary-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg transition"
+            className="flex h-11 w-11 shrink-0 items-center justify-center bg-primary-600 hover:bg-primary-700 disabled:bg-gray-500 disabled:cursor-not-allowed text-white rounded-lg transition"
             title={!isConnected ? 'Not connected' : 'Send message'}
+            aria-label="Send message"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />

@@ -110,7 +110,7 @@ export default function MeetingReportModal({ live, past, onClose }: Props) {
                 <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg bg-gray-50 p-2">
                   {live.activity.slice(-30).reverse().map((entry, index) => (
                     <div key={`${entry.at}-${index}`} className="flex gap-2 text-xs text-gray-600">
-                      <span className="shrink-0 text-gray-400">
+                      <span className="shrink-0 text-gray-500">
                         {new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                       <span className="truncate">
